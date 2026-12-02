@@ -151,6 +151,7 @@ public class GenericController extends BaseController {
 	private static final List<String> ENROLMENT_FIELDS_LEAF_FIRST = Arrays.asList("applicantPlaceOfEnrolmentVillage", "applicantPlaceOfEnrolmentParish", "applicantPlaceOfEnrolmentSubCounty", "applicantPlaceOfEnrolmentCounty", "applicantPlaceOfEnrolmentDistrict", "enrolmentStatus");
 	private static final String ENROLMENT_COUNTRY_FIELD = "enrolmentCountry";
 	private String lastNinValue = null;
+	private boolean clearingHiddenFields = false;
 	private ProcessSpecDto process;
 	public Node node;
 	/**
@@ -2322,6 +2323,69 @@ public class GenericController extends BaseController {
 		return false;
 	}
 
+	private boolean isFieldStillRequiredByAnotherService(String fieldId) {
+
+		FxControl personalInfo = getFxControl("personalInformationCat");
+		if (personalInfo == null || !"Y".equalsIgnoreCase(String.valueOf(personalInfo.getData()))) {
+			return false;
+		}
+
+		for (String serviceId : COP_NAME_CHANGE_SERVICE_FIELDS) {
+			FxControl service = getFxControl(serviceId);
+			if (service == null || !"Y".equalsIgnoreCase(String.valueOf(service.getData()))) {
+				continue;
+			}
+			List<String> dependentFields = service.getUiSchemaDTO().getDependentFields();
+			if (dependentFields != null && dependentFields.contains(fieldId)) {
+				return true;
+			}
+		}
+
+		// Add the other service toggles here, including DOB and Gender,
+		// when checking shared fields.
+
+		return false;
+	}
+
+	@SuppressWarnings({"unchecked", "rawtypes"})
+	private void clearHiddenNotificationFields(List<String> dependentFields) {
+
+		if (clearingHiddenFields || preregFetching || process == null || dependentFields == null) {
+			return;
+		}
+		clearingHiddenFields = true;
+		try {
+			Map<String, Object> demo = getRegistrationDTOFromSession().getDemographics();
+			for (String fieldId : dependentFields) {
+				FxControl c = getFxControl(fieldId);
+				if (c == null || c instanceof TitleFxControl || c instanceof CommentFxControl) {
+					continue;
+				}
+				// Do not clear shared fields still required by another service.
+				if (isFieldStillRequiredByAnotherService(fieldId)) {
+					continue;
+				}
+				// Only clear fields which are actually hidden.
+				if (c.getNode() != null && c.getNode().isVisible()) {
+					continue;
+				}
+				clearControlValue(c);
+				for (ComboBox cb : findAllComboBoxes(c.getNode())) {
+					cb.getSelectionModel().clearSelection();
+					if (cb.isEditable()) {
+						cb.getEditor().clear();
+					}
+				}
+				demo.remove(fieldId);
+				LOGGER.info(
+						"Cleared Notification field: {}, current value: {}",
+						fieldId, c.getData());
+			}
+		} finally {
+			clearingHiddenFields = false;
+		}
+	}
+
 	public void refreshDependentFields(List<String> dependentFields) {
 		orderedScreens.values().forEach(screen -> { refreshScreenVisibilityForDependentFields(screen.getName(), dependentFields); });
 		if (dependentFields != null && dependentFields.contains("residenceStatus")) applyAlienResidenceRule();
@@ -2330,6 +2394,10 @@ public class GenericController extends BaseController {
 		if (dependentFields != null && (dependentFields.contains("placeOfOriginCat")
 				|| dependentFields.contains("citizenshipTypeCat") || dependentFields.contains("familyInformationCat"))) {
 			Platform.runLater(this::resetCategoriesForAin);
+		}
+		if (!preregFetching && dependentFields != null) {
+			List<String> fieldsToClear = new ArrayList<>(dependentFields);
+			Platform.runLater(() -> clearHiddenNotificationFields(fieldsToClear));
 		}
 		Platform.runLater(this::handleNinChange);
 	}
