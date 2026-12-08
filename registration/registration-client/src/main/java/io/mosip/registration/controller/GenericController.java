@@ -151,7 +151,7 @@ public class GenericController extends BaseController {
 	private static final List<String> ENROLMENT_FIELDS_LEAF_FIRST = Arrays.asList("applicantPlaceOfEnrolmentVillage", "applicantPlaceOfEnrolmentParish", "applicantPlaceOfEnrolmentSubCounty", "applicantPlaceOfEnrolmentCounty", "applicantPlaceOfEnrolmentDistrict", "enrolmentStatus");
 	private static final String ENROLMENT_COUNTRY_FIELD = "enrolmentCountry";
 	private String lastNinValue = null;
-	private boolean clearingHiddenFields = false;
+	private final Set<String> shownFields = new HashSet<>();
 	private ProcessSpecDto process;
 	public Node node;
 	/**
@@ -256,6 +256,7 @@ public class GenericController extends BaseController {
 		fields = getAllFields(registrationDTO.getProcessId(), registrationDTO.getIdSchemaVersion());
 		additionalInfoReqIdScreenOrder = null;
 		lastNinValue = null;
+		shownFields.clear();
 		updateFlowAllowedProcess.clear();
 		updateFlowAllowedProcess.add(FlowType.UPDATE.name());
 		updateFlowAllowedProcess.add(FlowType.RENEWAL.name());
@@ -1636,10 +1637,10 @@ public class GenericController extends BaseController {
 			tabPane.getTabs().add(screenTab);
 		}
 
-// refresh to reflect the initial visibility configuration
+        // refresh to reflect the initial visibility configuration
 		refreshFields();
 		addPreviewAndAuthScreen(tabPane);
-
+		Platform.runLater(this::syncFieldStates);
 	}
 
 	private int[] getLastPosition(GridPane gridPane) {
@@ -2323,66 +2324,67 @@ public class GenericController extends BaseController {
 		return false;
 	}
 
-	private boolean isFieldStillRequiredByAnotherService(String fieldId) {
-
-		FxControl personalInfo = getFxControl("personalInformationCat");
-		if (personalInfo == null || !"Y".equalsIgnoreCase(String.valueOf(personalInfo.getData()))) {
-			return false;
-		}
-
-		for (String serviceId : COP_NAME_CHANGE_SERVICE_FIELDS) {
-			FxControl service = getFxControl(serviceId);
-			if (service == null || !"Y".equalsIgnoreCase(String.valueOf(service.getData()))) {
-				continue;
-			}
-			List<String> dependentFields = service.getUiSchemaDTO().getDependentFields();
-			if (dependentFields != null && dependentFields.contains(fieldId)) {
-				return true;
-			}
-		}
-
-		// Add the other service toggles here, including DOB and Gender,
-		// when checking shared fields.
-
-		return false;
+	private boolean isFixedDefault(FxControl control) {
+		String subType = control.getUiSchemaDTO().getSubType();
+		return subType != null && (subType.endsWith("CountryUGA") || subType.equals("ugandanNationality"));
 	}
 
-	@SuppressWarnings({"unchecked", "rawtypes"})
-	private void clearHiddenNotificationFields(List<String> dependentFields) {
+	/** Resets fields which disappeared and applies fixed defaults to visible ones. */
+	private void syncFieldStates() {
+		if (preregFetching) return;
+		Map<String, Object> demo = getRegistrationDTOFromSession().getDemographics();
 
-		if (clearingHiddenFields || preregFetching || process == null || dependentFields == null) {
-			return;
-		}
-		clearingHiddenFields = true;
-		try {
-			Map<String, Object> demo = getRegistrationDTOFromSession().getDemographics();
-			for (String fieldId : dependentFields) {
-				FxControl c = getFxControl(fieldId);
-				if (c == null || c instanceof TitleFxControl || c instanceof CommentFxControl) {
-					continue;
-				}
-				// Do not clear shared fields still required by another service.
-				if (isFieldStillRequiredByAnotherService(fieldId)) {
-					continue;
-				}
-				// Only clear fields which are actually hidden.
-				if (c.getNode() != null && c.getNode().isVisible()) {
-					continue;
-				}
-				clearControlValue(c);
-				for (ComboBox cb : findAllComboBoxes(c.getNode())) {
-					cb.getSelectionModel().clearSelection();
-					if (cb.isEditable()) {
-						cb.getEditor().clear();
-					}
-				}
-				demo.remove(fieldId);
-				LOGGER.info(
-						"Cleared Notification field: {}, current value: {}",
-						fieldId, c.getData());
+		for (Entry<String, FxControl> entry : new ArrayList<>(fxControlMap.entrySet())) {
+			String fieldId = entry.getKey();
+			FxControl control = entry.getValue();
+			if (control.getNode() == null || control instanceof TitleFxControl
+					|| control instanceof CommentFxControl || control instanceof BiometricFxControl) {
+				continue;
 			}
-		} finally {
-			clearingHiddenFields = false;
+			try {
+				if (control.getNode().isVisible()) {
+					shownFields.add(fieldId);
+					if (isFixedDefault(control)) applyFixedDefault(fieldId, control, demo);
+				} else if (shownFields.remove(fieldId)) {
+					resetToInitial(fieldId, control, demo);
+				}
+			} catch (Exception e) {
+				LOGGER.error("Failed to sync field : " + fieldId, e);
+			}
+		}
+	}
+
+	private void resetToInitial(String fieldId, FxControl control, Map<String, Object> demo) {
+		if (control instanceof DocumentFxControl) {
+			control.clearValue();
+			getRegistrationDTOFromSession().getDocuments().remove(fieldId);
+		} else {
+			clearControlValue(control);
+			for (ComboBox<?> cb : findAllComboBoxes(control.getNode())) {
+				cb.getSelectionModel().clearSelection();
+			}
+			demo.remove(fieldId);
+		}
+		enableInputs(control.getNode());
+	}
+
+	private void enableInputs(Node node) {
+		node.setDisable(false);
+		if (node instanceof Parent) {
+			((Parent) node).getChildrenUnmodifiable().forEach(this::enableInputs);
+		}
+	}
+
+	private void applyFixedDefault(String fieldId, FxControl control, Map<String, Object> demo) {
+		for (ComboBox<?> cb : findAllComboBoxes(control.getNode())) {
+			boolean selected = cb.getValue() != null && demo.get(fieldId) != null;
+			if (!selected && !cb.getItems().isEmpty()) {
+				cb.getSelectionModel().clearSelection(); // so that reselecting stores the value
+				if (!selectComboByCode(control, ENROLMENT_DEFAULT_CODE) && cb.getItems().size() == 1) {
+					cb.getSelectionModel().selectFirst();
+				}
+			}
+			cb.setDisable(cb.getValue() != null);
 		}
 	}
 
@@ -2395,11 +2397,12 @@ public class GenericController extends BaseController {
 				|| dependentFields.contains("citizenshipTypeCat") || dependentFields.contains("familyInformationCat"))) {
 			Platform.runLater(this::resetCategoriesForAin);
 		}
-		if (!preregFetching && dependentFields != null) {
-			List<String> fieldsToClear = new ArrayList<>(dependentFields);
-			Platform.runLater(() -> clearHiddenNotificationFields(fieldsToClear));
-		}
 		Platform.runLater(this::handleNinChange);
+		if (preregFetching) {
+			shownFields.clear();   // do not wipe pre-reg data
+		} else {
+			Platform.runLater(this::syncFieldStates);   // keep this last
+		}
 	}
 
 	public void resetValue() {
