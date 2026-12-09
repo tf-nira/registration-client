@@ -2407,6 +2407,10 @@ public class GenericController extends BaseController {
 				|| dependentFields.contains("citizenshipTypeCat") || dependentFields.contains("familyInformationCat"))) {
 			Platform.runLater(this::resetCategoriesForAin);
 		}
+		if (!preregFetching && dependentFields != null) {
+			List<String> fieldsToClear = new ArrayList<>(dependentFields);
+			Platform.runLater(() -> clearHiddenNotificationFields(fieldsToClear));
+		}
 		Platform.runLater(this::handleNinChange);
 	}
 
