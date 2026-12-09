@@ -160,7 +160,6 @@ public class GenericController extends BaseController {
 	private static final List<String> ENROLMENT_FIELDS_LEAF_FIRST = Arrays.asList("applicantPlaceOfEnrolmentVillage", "applicantPlaceOfEnrolmentParish", "applicantPlaceOfEnrolmentSubCounty", "applicantPlaceOfEnrolmentCounty", "applicantPlaceOfEnrolmentDistrict", "enrolmentStatus");
 	private static final String ENROLMENT_COUNTRY_FIELD = "enrolmentCountry";
 	private String lastNinValue = null;
-	private boolean clearingHiddenFields = false;
 	private ProcessSpecDto process;
 	public Node node;
 	private boolean selectingInvalidValidationTab = false;
