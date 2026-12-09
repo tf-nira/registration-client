@@ -118,6 +118,15 @@ public class GenericController extends BaseController {
 	protected static final Logger LOGGER = AppConfig.getLogger(GenericController.class);
 
 	private static final String TAB_LABEL_ERROR_CLASS = "tabErrorLabel";
+	private static final Set<String> PERSONAL_INFO_COP_GROUP = new HashSet<>(Arrays.asList(
+			"addingName",
+			"removingName",
+			"changeOrderOfNames",
+			"otherNameCorrections",
+			"completeChangeofName",
+			"changeOfDateOfBirth",
+			"addingNamesFromPreviousCertorDoc",
+			"changeInGender"));
 	private static final Set<String> COP_NAME_CHANGE_SERVICE_FIELDS = new HashSet<>(Arrays.asList(
 			"addingName",
 			"changeOrderOfNames",
@@ -2351,6 +2360,44 @@ public class GenericController extends BaseController {
 		return false;
 	}
 
+	private boolean isResettableField(String fieldId) {
+		FxControl control = getFxControl(fieldId);
+		if (control == null || control instanceof TitleFxControl || control instanceof CommentFxControl
+				|| "COP Categories and Services".equalsIgnoreCase(control.getUiSchemaDTO().getAlignmentGroup())) {
+			return false;
+		}
+		return PERSONAL_INFO_COP_GROUP.stream()
+				.map(this::getFxControl)
+				.filter(Objects::nonNull)
+				.map(toggle -> toggle.getUiSchemaDTO().getDependentFields())
+				.filter(Objects::nonNull)
+				.anyMatch(dependents -> dependents.contains(fieldId));
+	}
+
+	private void clearHiddenNotificationFields(List<String> dependentFields) {
+		if (preregFetching || process == null || dependentFields == null) return;
+
+		for (String fieldId : dependentFields) {
+			if (!isResettableField(fieldId)) continue;
+
+			FxControl control = getFxControl(fieldId);
+			if (control.getNode().isVisible()) continue;
+
+			if (control instanceof DocumentFxControl) {
+				control.clearValue();
+				getRegistrationDTOFromSession().getDocuments().remove(fieldId);
+			} else {
+				clearControlValue(control);
+				for (ComboBox<?> cb : findAllComboBoxes(control.getNode())) {
+					cb.getSelectionModel().clearSelection();
+					cb.setDisable(false);
+				}
+				getRegistrationDTOFromSession().getDemographics().remove(fieldId);
+			}
+			control.getNode().setDisable(false);
+		}
+	}
+
 	public void refreshDependentFields(List<String> dependentFields) {
 		orderedScreens.values().forEach(screen -> { refreshScreenVisibilityForDependentFields(screen.getName(), dependentFields); });
 		if (dependentFields != null && dependentFields.contains("residenceStatus")) applyAlienResidenceRule();
@@ -2359,6 +2406,10 @@ public class GenericController extends BaseController {
 		if (dependentFields != null && (dependentFields.contains("placeOfOriginCat")
 				|| dependentFields.contains("citizenshipTypeCat") || dependentFields.contains("familyInformationCat"))) {
 			Platform.runLater(this::resetCategoriesForAin);
+		}
+		if (!preregFetching && dependentFields != null) {
+			List<String> fieldsToClear = new ArrayList<>(dependentFields);
+			Platform.runLater(() -> clearHiddenNotificationFields(fieldsToClear));
 		}
 		Platform.runLater(this::handleNinChange);
 	}
