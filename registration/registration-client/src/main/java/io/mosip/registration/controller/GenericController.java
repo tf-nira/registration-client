@@ -118,6 +118,15 @@ public class GenericController extends BaseController {
 	protected static final Logger LOGGER = AppConfig.getLogger(GenericController.class);
 
 	private static final String TAB_LABEL_ERROR_CLASS = "tabErrorLabel";
+	private static final Set<String> PERSONAL_INFO_COP_GROUP = new HashSet<>(Arrays.asList(
+			"addingName",
+			"removingName",
+			"changeOrderOfNames",
+			"otherNameCorrections",
+			"completeChangeofName",
+			"changeOfDateOfBirth",
+			"addingNamesFromPreviousCertorDoc",
+			"changeInGender"));
 	private static final Set<String> COP_NAME_CHANGE_SERVICE_FIELDS = new HashSet<>(Arrays.asList(
 			"addingName",
 			"changeOrderOfNames",
@@ -2352,66 +2361,43 @@ public class GenericController extends BaseController {
 		return false;
 	}
 
-	private boolean isFieldStillRequiredByAnotherService(String fieldId) {
-
-		FxControl personalInfo = getFxControl("personalInformationCat");
-		if (personalInfo == null || !"Y".equalsIgnoreCase(String.valueOf(personalInfo.getData()))) {
+	private boolean isResettableField(String fieldId) {
+		FxControl control = getFxControl(fieldId);
+		if (control == null || control instanceof TitleFxControl || control instanceof CommentFxControl
+				|| "COP Categories and Services".equalsIgnoreCase(control.getUiSchemaDTO().getAlignmentGroup())) {
 			return false;
 		}
-
-		for (String serviceId : COP_NAME_CHANGE_SERVICE_FIELDS) {
-			FxControl service = getFxControl(serviceId);
-			if (service == null || !"Y".equalsIgnoreCase(String.valueOf(service.getData()))) {
-				continue;
-			}
-			List<String> dependentFields = service.getUiSchemaDTO().getDependentFields();
-			if (dependentFields != null && dependentFields.contains(fieldId)) {
-				return true;
-			}
-		}
-
-		// Add the other service toggles here, including DOB and Gender,
-		// when checking shared fields.
-
-		return false;
+		return PERSONAL_INFO_COP_GROUP.stream()
+				.map(this::getFxControl)
+				.filter(Objects::nonNull)
+				.map(toggle -> toggle.getUiSchemaDTO().getDependentFields())
+				.filter(Objects::nonNull)
+				.anyMatch(dependents -> dependents.contains(fieldId));
 	}
 
-	@SuppressWarnings({"unchecked", "rawtypes"})
 	private void clearHiddenNotificationFields(List<String> dependentFields) {
+		if (preregFetching || process == null || dependentFields == null) return;
 
-		if (clearingHiddenFields || preregFetching || process == null || dependentFields == null) {
-			return;
-		}
-		clearingHiddenFields = true;
-		try {
-			Map<String, Object> demo = getRegistrationDTOFromSession().getDemographics();
-			for (String fieldId : dependentFields) {
-				FxControl c = getFxControl(fieldId);
-				if (c == null || c instanceof TitleFxControl || c instanceof CommentFxControl) {
-					continue;
-				}
-				// Do not clear shared fields still required by another service.
-				if (isFieldStillRequiredByAnotherService(fieldId)) {
-					continue;
-				}
-				// Only clear fields which are actually hidden.
-				if (c.getNode() != null && c.getNode().isVisible()) {
-					continue;
-				}
-				clearControlValue(c);
-				for (ComboBox cb : findAllComboBoxes(c.getNode())) {
+		for (String fieldId : dependentFields) {
+			if (!isResettableField(fieldId)) continue;
+
+			FxControl control = getFxControl(fieldId);
+			if (control.getNode().isVisible()) continue;
+
+			if (control instanceof DocumentFxControl) {
+				control.clearValue();
+				getRegistrationDTOFromSession().getDocuments().remove(fieldId);
+			} else {
+				clearControlValue(control);
+				for (ComboBox<?> cb : findAllComboBoxes(control.getNode())) {
 					cb.getSelectionModel().clearSelection();
-					if (cb.isEditable()) {
-						cb.getEditor().clear();
-					}
+					cb.setDisable(false);
 				}
-				demo.remove(fieldId);
+				getRegistrationDTOFromSession().getDemographics().remove(fieldId);
 			}
-		} finally {
-			clearingHiddenFields = false;
+			control.getNode().setDisable(false);
 		}
 	}
-
 
 	public void refreshDependentFields(List<String> dependentFields) {
 		orderedScreens.values().forEach(screen -> { refreshScreenVisibilityForDependentFields(screen.getName(), dependentFields); });
