@@ -742,6 +742,13 @@ public class DropDownFxControl extends FxControl {
 
 			List<GenericDto> items = val.get(getRegistrationDTo().getSelectedLanguagesByApplicant().get(0));
 
+			//"Foreign ... Country" dropdowns must not offer Uganda
+			if (items != null && "countries".equals(uiFieldDTO.getSubType())
+					&& uiFieldDTO.getId().contains("Foreign")) {
+				items = new ArrayList<>(items);
+				items.removeIf(i -> "UGA".equals(i.getCode()));
+			}
+
 			if (items != null && !items.isEmpty()) {
 				setItems(comboBox, items);  // Fill with new data
 			}
